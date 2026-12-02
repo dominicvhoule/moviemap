@@ -27,12 +27,12 @@ const toRow = f => ({
   title:f.t, year:f.y||null, director:f.d||null, tmdb_id:f.tmdb||null, poster_path:f.poster||null,
   place:f.p||null, country:f.c||null, continent:f.cont||null, lat:f.lat, lon:f.lon, approx:!!f.ap,
   note:f.n ? String(f.n).slice(0,500) : null, rating:f.r||null, reviewed:!!f.rv, watched_on:f.watched||null, source:f.src||null,
-  lb_slug:f.lbs||null
+  lb_slug:f.lbs||null, review:f.rvt ? String(f.rvt).trim().slice(0,5000) || null : null
 });
 const fromRow = r => ({
   id:r.id, t:r.title, y:r.year||"", d:r.director||"", tmdb:r.tmdb_id, poster:r.poster_path, p:r.place||"", c:r.country||"",
   cont:r.continent||"", lat:r.lat, lon:r.lon, ap:r.approx?1:0, n:r.note||"", r:r.rating!=null?+r.rating:null, rv:r.reviewed?1:0,
-  watched:r.watched_on||"", src:r.source||"", created:r.created_at, lbs:r.lb_slug||""
+  watched:r.watched_on||"", src:r.source||"", created:r.created_at, lbs:r.lb_slug||"", rvt:r.review||""
 });
 
 async function fetchLogs(userId){
@@ -483,6 +483,7 @@ async function openFilm(f, fly, showMore){
       <div><div class="place">${esc(placeLine(f))}</div><div class="coord">${fmtCoord(f.lat, f.lon)}</div></div>
       ${f.n ? `<p class="note">${esc(f.n)}</p>` : ""}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${f.r ? `<span class="stars">${stars(f.r)}</span>` : ""}${f.rv ? '<span class="tag">Reviewed</span>' : ""}${isSeries(f) ? '<span class="tag tv">Series</span>' : ""}${f.ap ? '<span class="tag ap">Approx. setting</span>' : ""}${f.watched ? `<span class="tag" style="color:var(--muted)">Watched ${esc(f.watched)}</span>` : ""}</div>
+      <div id="d-rev">${reviewBlock(f, mine)}</div>
       ${mine ? `<div class="cta"><button class="btn ghost small" id="d-move">Move pin</button><button class="btn ghost small" id="d-del">Remove</button></div>` : ""}
       ${tmdbId ? `<a class="linkbtn" href="${MM.tmdbPage(tmdbId)}" target="_blank" rel="noopener">${MM.isTv(tmdbId) ? "Series" : "Film"} page on TMDB ↗</a>` : ""}
       <div id="d-morebox"><button type="button" class="btn ghost" id="d-more">See more like this</button></div>
@@ -490,6 +491,7 @@ async function openFilm(f, fly, showMore){
     </div>`;
   detail.hidden = false; detail.scrollTop = 0;
   detail.querySelector(".x").onclick = closeDetail;
+  bindReview(f, mine);
   // Similar titles only when asked for: one scrolling row under the button.
   const moreBtn = $("#d-more");
   moreBtn.onclick = async ()=>{
@@ -520,6 +522,34 @@ async function openFilm(f, fly, showMore){
     };
   }
 }
+/* ---------- a review with each logged film ---------- */
+// Written when the film is pinned (Log a film) or later from its card; saved on the log row, so it
+// shows wherever that map is seen. Only the map's owner can write it.
+function reviewBlock(f, mine){
+  const who = mine ? "Your review" : `${esc((viewing.owner && (viewing.owner.name || viewing.owner.username)) || "Their")}'s review`;
+  if(f.rvt) return `<div class="myrev"><div class="rv-h">${who}</div><p class="rv-b">${esc(f.rvt)}</p>${mine && cloud() ? `<button type="button" class="linkbtn" id="rv-edit">Edit review</button>` : ""}</div>`;
+  return mine && cloud() ? `<button type="button" class="linkbtn" id="rv-edit">Write a review</button>` : "";
+}
+function bindReview(f, mine){
+  const box = $("#d-rev"), edit = $("#rv-edit"); if(!box || !edit) return;
+  edit.onclick = ()=>{
+    box.innerHTML = `<div class="myrev"><label class="field" for="rv-t">Your review
+      <textarea id="rv-t" maxlength="5000" rows="4" placeholder="What did you think? Anyone who sees your map will see it.">${esc(f.rvt || "")}</textarea></label>
+      <div class="cta"><button type="button" class="btn small" id="rv-save">Save</button>${f.rvt ? `<button type="button" class="btn ghost small" id="rv-del">Delete</button>` : ""}<button type="button" class="btn ghost small" id="rv-cancel">Cancel</button></div></div>`;
+    $("#rv-t").focus();
+    const done = ()=>{ box.innerHTML = reviewBlock(f, mine); bindReview(f, mine); };
+    const save = async text => {
+      const {error} = await sb.from("logs").update({review:text || null}).eq("id", f.id);
+      if(error){ toast("Couldn't save it. Try again."); return false; }
+      f.rvt = text || ""; toast(text ? "Review saved" : "Review deleted"); done(); return true;
+    };
+    $("#rv-save").onclick = ()=>save($("#rv-t").value.trim().slice(0, 5000));
+    $("#rv-cancel").onclick = done;
+    const del = $("#rv-del");
+    if(del) del.onclick = ()=>{ if(del.dataset.armed !== "1"){ del.dataset.armed = "1"; del.textContent = "Tap again to delete"; return; } save(""); };
+  };
+}
+
 /* ---------- preview of a suggested title (not on the map yet) ---------- */
 // Flies to where it's set and shows what it's about, its trailer and where to watch it.
 // "Where to watch" comes from TMDB (data by JustWatch) for the visitor's country.
@@ -928,6 +958,8 @@ function renderConfirm(){
     <button type="button" class="linkbtn" id="c-move">${placed ? "Pin in the wrong place? Move it" : "Place pin on the map"}</button>
     <div><div class="field" style="margin-bottom:2px">Your rating</div><div class="rate" id="c-rate"></div></div>
     <label class="field" for="c-date">Watched on<input type="date" id="c-date" value="${esc(f.watched)}"></label>
+    ${cloud() && !have ? `<label class="field" for="c-rev"><span>Your review <span class="opt">(optional)</span></span>
+      <textarea id="c-rev" maxlength="5000" rows="3" placeholder="What did you think? Anyone who sees your map will see it.">${esc(f.rvt || "")}</textarea></label>` : ""}
     ${have ? '<p class="ok">This film is already on your map.</p>' : ""}
     <div class="cta"><button class="btn" id="c-pin" ${placed && !have ? "" : "disabled"}>Pin it</button><button class="btn ghost" id="c-back">Back</button></div>
   </div>`;
@@ -940,12 +972,13 @@ function renderConfirm(){
   });
   $("#c-back").onclick = ()=>{ draft = null; preview = null; el.hidden = true; renderPins(); $("#lq").focus(); };
   $("#c-date").onchange = e=>draft.watched = e.target.value;
+  const rev = $("#c-rev"); if(rev) rev.oninput = e=>draft.rvt = e.target.value;
   $("#c-pin").onclick = async ()=>{
     const f = Object.assign({}, draft); if(draftRating) f.r = draftRating;
     $("#c-pin").disabled = true;
     try{
       await Store.add([f]); await reloadMine();
-      draft = null; preview = null; toast("Pinned " + f.t);
+      draft = null; preview = null; toast(f.rvt && f.rvt.trim() ? `Pinned ${f.t} with your review` : "Pinned " + f.t);
       location.hash = "#/";
       setTimeout(()=>{ const g = myFilms.find(x=>MM.filmKey(x)===MM.filmKey(f)); if(g) openFilm(g, true); }, 700);
     }catch(e){ $("#c-pin").disabled = false; toast(e.message && e.message.includes("storage") ? e.message : "Couldn't save it. Try again."); }

@@ -454,3 +454,10 @@ a{color:var(--sky)}
 .fcount a{color:var(--ink);text-decoration:none}
 .fcount a:hover{color:var(--rust);text-decoration:underline}
 .fcount b{font-weight:900}
+
+/* Reviews: on the film card and in Log a film */
+.detail .myrev{border-top:1px solid var(--line);padding-top:10px;display:grid;gap:6px}
+.detail .myrev .rv-h{font-size:13px;font-weight:600;display:flex;gap:8px;align-items:center}
+.detail .myrev .rv-b{margin:0;font-size:14.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.detail .myrev textarea,#lc textarea#c-rev{font:inherit;font-size:14.5px;line-height:1.45;resize:vertical;min-height:72px}
+.field .opt{font-weight:400;color:var(--muted);margin-left:2px}
