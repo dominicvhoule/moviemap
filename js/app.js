@@ -111,6 +111,103 @@ const Store = {
 };
 let myFilms = [];
 async function reloadMine(){ try{ myFilms = await Store.load(); }catch(e){ myFilms = []; toast("Couldn't load your films. Check your connection."); } }
+
+/* ---------- Want to watch: a private list, like TheBookMap's Want to read ---------- */
+let myWants = [];
+const wantRow = r => ({id:r.id, key:r.film_key, tmdb:r.tmdb_id, t:r.title, y:r.year || "", d:r.director || "", poster:r.poster_path || null, at:r.created_at});
+async function loadWants(){
+  myWants = [];
+  if(!cloud()) return;
+  const {data, error} = await sb.from("film_wants").select("*").eq("user_id", me.id).order("created_at", {ascending:false}).limit(2000);
+  if(!error) myWants = (data || []).map(wantRow);
+}
+const wantOf = m => { const k = MM.filmKey(m); return myWants.find(w=>w.key === k) || null; };
+// Add to Want to watch, or (toggle) take it off. Returns what happened.
+async function setWant(m, toggle){
+  const w = wantOf(m);
+  if(w){
+    if(!toggle) return "already";
+    const {error} = await sb.from("film_wants").delete().eq("id", w.id); if(error) throw error;
+    myWants = myWants.filter(x=>x !== w); wantPlaced.delete(w.key); toast("Taken off Want to watch"); return "removed";
+  }
+  const row = {film_key:MM.filmKey(m), tmdb_id:m.tmdb || null, title:String(m.t).slice(0, 300), year:+m.y || null, director:m.d ? String(m.d).slice(0, 300) : null, poster_path:m.poster || null};
+  const {data, error} = await sb.from("film_wants").insert(row).select().single();
+  if(error){ if(error.code === "23505"){ await loadWants(); return "already"; } throw error; }
+  myWants.unshift(wantRow(data)); toast("Added to Want to watch"); return "added";
+}
+// Watched it now: it leaves Want to watch.
+async function dropWant(f){
+  const w = wantOf(f); if(!w) return;
+  const {error} = await sb.from("film_wants").delete().eq("id", w.id);
+  if(!error){ myWants = myWants.filter(x=>x !== w); wantPlaced.delete(w.key); }
+}
+const wantBtn = m => cloud() && !myKeys().has(MM.filmKey(m))
+  ? `<button type="button" class="btn ghost want ${wantOf(m) ? "on" : ""}" id="d-want" aria-pressed="${!!wantOf(m)}">${wantOf(m) ? "✓ Want to watch" : "+ Want to watch"}</button>` : "";
+function bindWantBtn(m){
+  const b = $("#d-want"); if(!b) return;
+  b.onclick = async ()=>{
+    b.disabled = true;
+    try{ await setWant(m, true); b.outerHTML = wantBtn(m); bindWantBtn(m); paintShelves(); if(wantMode()){ renderPins(); renderList(); } }
+    catch(e){ b.disabled = false; toast("Couldn't update Want to watch. Try again."); }
+  };
+}
+
+// Your map shows either what you've watched or your Want to watch list (placed the same way, hollow pins).
+let mapShelf = "watched", wantPlaced = new Map(), placingWants = 0;
+const wantMode = () => mapShelf === "want" && viewing.mine && cloud();
+function mapFilms(){
+  if(!wantMode()) return viewing.films;
+  return myWants.map(w=>wantPlaced.get(w.key)).filter(Boolean);
+}
+function paintShelves(){
+  const show = !!(viewing.mine && cloud() && myWants.length);
+  if(!show && mapShelf === "want") mapShelf = "watched";
+  document.querySelectorAll(".shelftog, .shelves").forEach(t=>t.hidden = !show);
+  document.querySelectorAll(".n-w").forEach(e=>e.textContent = myFilms.length);
+  document.querySelectorAll(".n-t").forEach(e=>e.textContent = myWants.length);
+  document.querySelectorAll(".shelftog button").forEach(b=>b.setAttribute("aria-pressed", String(b.dataset.s === mapShelf)));
+  document.querySelectorAll(".shelves button").forEach(b=>b.setAttribute("aria-selected", String(b.dataset.s === mapShelf)));
+  const m = $("#map"); if(m) m.classList.toggle("shelf-want", wantMode());
+  const h = $(".listhead h4"); if(h) h.textContent = wantMode() ? "Want to watch" : "Logbook";
+}
+function noteShelf(text){
+  let n = $("#shelfnote");
+  if(!n){ n = document.createElement("div"); n.id = "shelfnote"; n.className = "shelfnote"; $(".mapwrap").appendChild(n); }
+  n.textContent = text || ""; n.hidden = !text;
+}
+// Want-to-watch titles carry no place, so they're placed the way a logged film is (shared settings
+// first), a few at a time, and the map fills in as they arrive.
+async function placeWants(){
+  const todo = myWants.filter(w=>!wantPlaced.has(w.key));
+  if(!todo.length || placingWants) return;
+  placingWants = 1;
+  try{
+    for(let i=0; i<todo.length; i+=4){
+      if(!wantMode()) break;
+      noteShelf(`Placing your Want to watch list… ${i} of ${todo.length}`);
+      const part = todo.slice(i, i+4);
+      const dets = await Promise.all(part.map(w=>(w.tmdb ? MM.filmDetails(w.tmdb) : MM.matchFilm(w.t, w.y).then(x=>x ? MM.filmDetails(x.id) : null)).catch(()=>null)));
+      const ok = dets.map((d,k)=>d ? k : -1).filter(k=>k >= 0);
+      const got = ok.length ? await MM.resolveSettings(ok.map(k=>dets[k]), null, ok.map(k=>part[k].t)).catch(()=>[]) : [];
+      part.forEach((w, k)=>{
+        const j = ok.indexOf(k), st = j >= 0 && got ? got[j] : null;
+        wantPlaced.set(w.key, Object.assign({p:"", c:"", lat:NaN, lon:NaN, n:""}, st || {}, {wantBook:true, t:w.t, y:w.y, d:w.d || (dets[k] && dets[k].d) || "", tmdb:w.tmdb || (dets[k] && dets[k].tmdb) || null, poster:w.poster || (dets[k] && dets[k].poster) || null}));
+      });
+      if(wantMode()){ renderPins(); renderList(); }
+    }
+  } finally { placingWants = 0; }
+  if(!wantMode()) return noteShelf("");
+  const unplaced = mapFilms().filter(f=>!isFinite(f.lat)).length;
+  noteShelf(unplaced ? `${unplaced} on Want to watch couldn't be placed yet` : "");
+  fitPins(true);
+}
+function setMapShelf(k){
+  if(k === mapShelf) return;
+  mapShelf = k; selected = null; closeDetail(); $("#q").value = "";
+  paintShelves(); renderPins(); renderList(); renderCountryList(true); fitPins(true);
+  if(wantMode()) placeWants(); else noteShelf("");
+}
+document.querySelectorAll(".shelftog button, .shelves button").forEach(b=>b.onclick = ()=>setMapShelf(b.dataset.s));
 const myKeys = () => new Set(myFilms.map(MM.filmKey));
 
 // The printable poster is built (js/poster.js) but switched off until it's ready to sell.
@@ -331,7 +428,7 @@ const isSeries = f => MM.isTv(f.tmdb);
 let kind = "all";   // logbook / map filter: all, film, series
 function filtered(){
   const q = ($("#q").value||"").toLowerCase().trim();
-  let list = viewing.films;
+  let list = mapFilms();
   if(kind !== "all") list = list.filter(f=>isSeries(f) === (kind === "series"));
   return q ? list.filter(f=>[f.t,f.p,f.c,f.d].join(" ").toLowerCase().includes(q)) : list;
 }
@@ -422,7 +519,7 @@ function renderPins(){
 }
 function fitPins(animate){
   if(!mapReady) return;
-  const pts = viewing.films.filter(f=>isFinite(f.lat) && isFinite(f.lon));
+  const pts = mapFilms().filter(f=>isFinite(f.lat) && isFinite(f.lon));
   if(!pts.length){ map.jumpTo(WORLD_VIEW); return; }
   const b = new maplibregl.LngLatBounds();
   pts.forEach(f=>b.extend([f.lon, f.lat]));
@@ -460,6 +557,7 @@ function openGroup(g){
 // than piece by piece). Opening another film meanwhile cancels this one.
 let openToken = 0;
 async function openFilm(f, fly, showMore){
+  if(f && f.wantBook){ if(fly) flyTo(f); return openPreview(f, null); }
   const token = ++openToken;
   selected = f; preview = null;
   if(fly) flyTo(f);
@@ -484,7 +582,7 @@ async function openFilm(f, fly, showMore){
       ${f.n ? `<p class="note">${esc(f.n)}</p>` : ""}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${f.r ? `<span class="stars">${stars(f.r)}</span>` : ""}${f.rv ? '<span class="tag">Reviewed</span>' : ""}${isSeries(f) ? '<span class="tag tv">Series</span>' : ""}${f.ap ? '<span class="tag ap">Approx. setting</span>' : ""}${f.watched ? `<span class="tag" style="color:var(--muted)">Watched ${esc(f.watched)}</span>` : ""}</div>
       <div id="d-rev">${reviewBlock(f, mine)}</div>
-      ${mine ? `<div class="cta"><button class="btn ghost small" id="d-move">Move pin</button><button class="btn ghost small" id="d-del">Remove</button></div>` : ""}
+      ${mine ? `<div class="cta"><button class="btn ghost small" id="d-move">Move pin</button><button class="btn ghost small" id="d-del">Remove</button></div>` : wantBtn(f) ? `<div class="cta">${wantBtn(f)}</div>` : ""}
       ${tmdbId ? `<a class="linkbtn" href="${MM.tmdbPage(tmdbId)}" target="_blank" rel="noopener">${MM.isTv(tmdbId) ? "Series" : "Film"} page on TMDB ↗</a>` : ""}
       <div id="d-morebox"><button type="button" class="btn ghost" id="d-more">See more like this</button></div>
       ${tmdbCredit()}
@@ -492,6 +590,7 @@ async function openFilm(f, fly, showMore){
   detail.hidden = false; detail.scrollTop = 0;
   detail.querySelector(".x").onclick = closeDetail;
   bindReview(f, mine);
+  if(!mine) bindWantBtn(f);
   // Similar titles only when asked for: one scrolling row under the button.
   const moreBtn = $("#d-more");
   moreBtn.onclick = async ()=>{
@@ -583,7 +682,7 @@ async function openPreview(m, from){
       ${s ? `<div><div class="place">${esc(placeLine({p:s.p, c:s.c}))}</div>${s.n ? `<p class="note" style="margin:6px 0 0">${esc(s.n)}</p>` : ""}</div>` : `<p class="hint" style="margin:0">We couldn't find where this one is set.</p>`}
       ${det && det.ov ? `<p class="ov">${esc(det.ov)}</p>` : ""}
       ${genres || runtime ? `<p class="hint" style="margin:0">${esc([genres, runtime ? runtime + " min" : ""].filter(Boolean).join(" · "))}</p>` : ""}
-      <div class="cta">${trailer ? `<button class="btn" type="button" id="pv-trailer">▶ Watch trailer</button>` : ""}<button class="btn ghost" type="button" id="pv-add">Add to my map</button></div>
+      <div class="cta">${trailer ? `<button class="btn" type="button" id="pv-trailer">▶ Watch trailer</button>` : ""}<button class="btn ghost" type="button" id="pv-add">Add to my map</button>${wantBtn({t:title, y:year, tmdb:m.tmdb, d:det && det.d, poster:m.poster || (det && det.poster)})}</div>
       <div id="pv-video"></div>
       <div class="watch"><b class="sub" style="font-size:15px">Where to watch</b>
         ${groups.length ? groups.map(([label, list])=>`<div class="wrow"><span class="wl">${label}</span><ul>${list.slice(0, 8).map(p=>`<li><a href="${esc(watchLink(p, {tmdb:m.tmdb, t:title}, wp.link))}" target="_blank" rel="noopener sponsored" title="${esc(p.provider_name)}"><img src="${MM.TMDB_IMG}w92${p.logo_path}" alt="${esc(p.provider_name)}" loading="lazy"></a></li>`).join("")}</ul></div>`).join("")
@@ -595,6 +694,7 @@ async function openPreview(m, from){
   detail.querySelector(".x").onclick = closeDetail;
   const back = $("#pv-back"); if(back) back.onclick = ()=>{ preview = null; openFilm(from, true, true); };
   $("#pv-add").onclick = ()=>{ preview = null; pendingLog = {tmdb:m.tmdb, t:title, y:year}; location.hash = "#/log"; };
+  bindWantBtn({t:title, y:year, tmdb:m.tmdb, d:det && det.d, poster:m.poster || (det && det.poster)});
   const tb = $("#pv-trailer");
   if(tb) tb.onclick = ()=>{
     $("#pv-video").innerHTML = `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(trailer.key)}?autoplay=1&rel=0" title="${esc(title)} trailer" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>`;
@@ -627,8 +727,9 @@ function setOwnerHeader(){
 let listObserver = null;
 function renderList(){
   const ul = $("#films");
-  const list = filtered();
   listObserver && listObserver.disconnect();
+  if(wantMode()) return renderWantList(ul);
+  const list = filtered();
   if(!list.length){
     ul.innerHTML = `<li class="empty">${viewing.films.length ? "No films match that filter." : viewing.mine ? 'No films yet. <a href="#/log">Log a film</a> or <a href="#/import">connect Letterboxd</a>.' : "No films logged yet."}</li>`;
     return;
@@ -645,7 +746,29 @@ function renderList(){
   ul.querySelectorAll(".th").forEach(el=>listObserver.observe(el));
   markListSelection();
 }
+function renderWantList(ul){
+  const q = ($("#q").value||"").toLowerCase().trim();
+  const rows = myWants.map(w=>wantPlaced.get(w.key) || w)
+    .filter(f=>kind === "all" || isSeries(f) === (kind === "series"))
+    .filter(f=>!q || [f.t, f.p, f.c, f.d].join(" ").toLowerCase().includes(q));
+  const add = `<li class="addrow"><a href="#/log/want">+ Add to Want to watch</a></li>`;
+  if(!rows.length){
+    ul.innerHTML = add + `<li class="empty">${myWants.length ? "Nothing matches that filter." : "Nothing here yet. Search for one in Log a film, or press <b>+ Want to watch</b> on any film's card."}</li>`;
+    return;
+  }
+  ul.innerHTML = add + rows.map((f,i)=>`<li><button data-i="${i}"><span class="bar want ${isSeries(f)?"tv":""}"></span><span class="th" data-i="${i}" data-t="${esc(f.t)}"></span><span style="min-width:0"><b>${esc(f.t)}</b><span class="meta">${f.p || f.c ? esc(placeLine(f)) : wantPlaced.has(f.key || MM.filmKey(f)) ? "Setting not found" : "Finding where it's set…"}</span></span><span class="r"><em>${esc(f.y)}</em></span></button></li>`).join("");
+  ul.querySelectorAll("button[data-i]").forEach(b=>b.onclick = ()=>openPreview(rows[+b.dataset.i], null));
+  listObserver = new IntersectionObserver(entries=>entries.forEach(async en=>{
+    if(!en.isIntersecting) return;
+    listObserver.unobserve(en.target);
+    const f = rows[+en.target.dataset.i]; if(!f) return;
+    const url = f.poster ? MM.poster(f.poster, "w185") : await MM.posterFor(f);
+    if(url){ en.target.style.backgroundImage = `url("${url}")`; en.target.classList.add("has"); }
+  }), {rootMargin:"200px"});
+  ul.querySelectorAll(".th").forEach(el=>listObserver.observe(el));
+}
 function markListSelection(){
+  if(wantMode()) return;
   const list = filtered();
   $("#films").querySelectorAll("button[data-i]").forEach(b=>b.classList.toggle("sel", list[+b.dataset.i] === selected));
 }
@@ -687,7 +810,7 @@ async function renderCTA(){
   }
   if(o.letterboxd){ const a = document.createElement("a"); a.className = "btn ghost"; a.href = "https://letterboxd.com/" + encodeURIComponent(o.letterboxd) + "/"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Letterboxd ↗"; cta.append(a); }
 }
-function renderAll(){ setOwnerHeader(); renderPins(); renderList(); renderCTA(); renderCountryList(); renderFollowCounts(); }
+function renderAll(){ paintShelves(); setOwnerHeader(); renderPins(); renderList(); renderCTA(); renderCountryList(); renderFollowCounts(); }
 // Followers / following, under the stats of any member's map (yours included).
 // Counts only people who have a movie map: follows are shared with Bookmap, whose readers may not.
 async function followCounts(id){
@@ -883,17 +1006,28 @@ function needAccount(el, title, what){
     <p class="hint" style="margin:0;font-size:15px;color:var(--ink)">Create a free account to ${what}. Your map is saved to your account, so it's there on any device and friends can follow it.</p>
     <div class="cta"><a class="btn" href="#/account">Create an account</a><a class="btn ghost" href="#/account">Sign in</a></div>`;
 }
+let logMode = "watched";
+const LOG_HINT = {watched:"Start typing and pick the right film. We'll work out where it takes place.", want:"Start typing and tap a film or series to add it to Want to watch. Add as many as you like."};
 function renderLog(){
   const el = $("#log");
   if(sb && !cloud()) return needAccount(el, "Log a film or series", "start logging films");
   showMine_keepView();
+  if(!cloud()) logMode = "watched";
+  const seg = (k, label) => `<button type="button" data-mode="${k}" aria-pressed="${logMode === k}">${label}</button>`;
   el.innerHTML = `<h2 class="h">Log a film or series</h2>
+    ${cloud() ? `<div class="logmode" role="group" aria-label="Add it to">${seg("watched", "Watched it")}${seg("want", "Want to watch")}</div>` : ""}
     <div class="search"><label for="lq" class="sr">Film title</label><input id="lq" type="search" autocomplete="off" placeholder="Search a film or series, e.g. Belén"></div>
-    <p class="hint" id="ls">Start typing and pick the right film. We'll work out where it takes place.</p>
+    <p class="hint" id="ls">${LOG_HINT[logMode]}</p>
     <ul class="results" id="lr"></ul>
     <div id="lc" hidden></div>
     ${!cloud() && !sb ? `<p class="notice">Films save in this browser.</p>` : ""}`;
   const q = $("#lq");
+  el.querySelectorAll(".logmode button").forEach(b=>b.onclick = ()=>{
+    logMode = b.dataset.mode; draft = null; preview = null; renderPins();
+    const text = q.value;
+    history.replaceState(null, "", logMode === "want" ? "#/log/want" : "#/log");
+    renderLog(); $("#lq").value = text; if(text.trim().length >= 2) runSearch(text.trim());
+  });
   q.addEventListener("input", ()=>{ clearTimeout(searchT); searchT = setTimeout(()=>runSearch(q.value.trim()), 280); });
   q.focus({preventScroll:true});
   if(pendingLog){ const p = pendingLog; pendingLog = null; q.value = p.t; chooseFilm({tmdb:p.tmdb, t:p.t, y:p.y}); }
@@ -902,17 +1036,31 @@ async function runSearch(text){
   const seq = ++searchSeq, st = $("#ls"), ul = $("#lr");
   if(!st) return;
   $("#lc").hidden = true;
-  if(text.length < 2){ ul.innerHTML = ""; st.textContent = "Start typing and pick the right film."; st.classList.remove("busy"); return; }
+  if(text.length < 2){ ul.innerHTML = ""; st.textContent = LOG_HINT[logMode]; st.classList.remove("busy"); return; }
   st.textContent = "Searching…"; st.classList.add("busy");
   try{
     const res = await MM.searchFilms(text);
     if(seq !== searchSeq) return;
     st.classList.remove("busy");
     if(!res.length){ ul.innerHTML = ""; st.textContent = `No films found for "${text}". Check the spelling.`; return; }
-    st.textContent = "Pick the one you watched.";
+    const listMode = logMode === "want";
+    st.textContent = listMode ? "Tap a title to add it to Want to watch." : "Pick the one you watched.";
     const mk = myKeys();
-    ul.innerHTML = res.map((m,i)=>`<li><button data-i="${i}"><span class="th" ${m.poster ? `style="background-image:url('${MM.poster(m.poster,"w92")}')"` : ""}></span><span style="min-width:0"><b>${esc(m.t)} <span class="m">${esc(m.y)}</span></b><span class="m">${m.tv ? "Series" : ""}${m.tv && m.ot && m.ot!==m.t ? " · " : ""}${m.ot && m.ot!==m.t ? esc(m.ot) : ""}</span>${mk.has(MM.filmKey(m)) ? '<br><span class="have">On your map</span>' : ""}</span></button></li>`).join("");
-    ul.querySelectorAll("button").forEach(b=>b.onclick = ()=>chooseFilm(res[+b.dataset.i]));
+    const row = (m,i) => `<button data-i="${i}"><span class="th" ${m.poster ? `style="background-image:url('${MM.poster(m.poster,"w92")}')"` : ""}></span><span style="min-width:0"><b>${esc(m.t)} <span class="m">${esc(m.y)}</span></b><span class="m">${m.tv ? "Series" : ""}${m.tv && m.ot && m.ot!==m.t ? " · " : ""}${m.ot && m.ot!==m.t ? esc(m.ot) : ""}</span>${mk.has(MM.filmKey(m)) ? '<br><span class="have">On your map</span>' : wantOf(m) ? '<br><span class="have">On Want to watch</span>' : ""}</span>${listMode ? `<span class="plus" aria-hidden="true">${wantOf(m) ? "✓" : "+"}</span>` : ""}</button>`;
+    ul.classList.toggle("tolist", listMode);
+    ul.innerHTML = res.map((m,i)=>`<li>${row(m,i)}</li>`).join("");
+    ul.querySelectorAll("button").forEach(b=>b.onclick = async ()=>{
+      const m = res[+b.dataset.i];
+      if(!listMode) return chooseFilm(m);
+      if(mk.has(MM.filmKey(m))){ toast("That one's already on your map as watched"); return; }
+      b.disabled = true;
+      try{
+        if(await setWant(m, false) === "already") toast("Already on Want to watch");
+        b.outerHTML = row(m, +b.dataset.i);
+        ul.querySelector(`button[data-i="${b.dataset.i}"]`).onclick = ()=>toast("Already on Want to watch");
+        paintShelves();
+      }catch(e){ b.disabled = false; toast("Couldn't add it to Want to watch. Try again."); }
+    });
   }catch(e){
     if(seq !== searchSeq) return;
     st.classList.remove("busy");
@@ -977,7 +1125,7 @@ function renderConfirm(){
     const f = Object.assign({}, draft); if(draftRating) f.r = draftRating;
     $("#c-pin").disabled = true;
     try{
-      await Store.add([f]); await reloadMine();
+      await Store.add([f]); await reloadMine(); await dropWant(f);
       draft = null; preview = null; toast(f.rvt && f.rvt.trim() ? `Pinned ${f.t} with your review` : "Pinned " + f.t);
       location.hash = "#/";
       setTimeout(()=>{ const g = myFilms.find(x=>MM.filmKey(x)===MM.filmKey(f)); if(g) openFilm(g, true); }, 700);
@@ -1653,7 +1801,7 @@ async function route(){
     return;
   }
   if(a === "explore"){ setNav("explore"); showPanel("explore"); if(!viewing.owner) showFeaturedOrMine(); return renderExplore(); }
-  if(a === "log"){ setNav("log"); showPanel("log"); return renderLog(); }
+  if(a === "log"){ logMode = b === "want" ? "want" : "watched"; setNav("log"); showPanel("log"); return renderLog(); }
   if(a === "import"){ setNav("import"); showPanel("import"); return renderImport(); }
   if(a === "poster" && !POSTERS){ location.replace("#/"); return; }
   if(a === "poster"){ setNav("poster"); showPanel("poster"); showFeaturedOrMine(); return renderPoster(); }   // always your own map (or the starter map before you have one)
@@ -1734,6 +1882,7 @@ async function onAuth(newSession, event){
   MM.aiSetting = (sb && newSession) ? aiFor : null;
   if(cloud()) await moveLocalFilms();
   await reloadMine();
+  await loadWants().catch(()=>{});
   paintAccountLink();
   maybeAutoSync();
   if(event === "PASSWORD_RECOVERY"){

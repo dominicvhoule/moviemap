@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;700;800;900&family=Space+Mono:wght@400;700&display=swap">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<link rel="stylesheet" href="styles.css?v=202612021835">
+<link rel="stylesheet" href="styles.css?v=202612021846">
 </head>
 <body>
 <header class="mast">
@@ -33,7 +33,7 @@
     <div id="map" role="region" aria-label="World map of film settings"></div>
     <div class="mapbar">
       <div class="whose"><small id="whose-k">Loading</small><h2 id="whose-h">Your map</h2></div>
-      <div class="mapside"><div class="viewtog" role="group" aria-label="Show as"><button type="button" data-v="map" aria-pressed="true">Map</button><button type="button" data-v="list" aria-pressed="false">List</button><button type="button" data-v="stats" aria-pressed="false">Stats</button></div>
+      <div class="mapside"><div class="shelftog" role="group" aria-label="Which films" hidden><button type="button" data-s="watched" aria-pressed="true">Watched <span class="n-w"></span></button><button type="button" data-s="want" aria-pressed="false">Want to watch <span class="n-t"></span></button></div><div class="viewtog" role="group" aria-label="Show as"><button type="button" data-v="map" aria-pressed="true">Map</button><button type="button" data-v="list" aria-pressed="false">List</button><button type="button" data-v="stats" aria-pressed="false">Stats</button></div>
       <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit all pins">⤢</button></div></div>
     </div>
     <div class="clist" id="clist" hidden></div>
@@ -53,6 +53,7 @@
         <div class="cta" id="cta"></div>
       </div>
       <div class="listhead"><h4>Logbook</h4><input id="q" type="search" placeholder="Filter" aria-label="Filter films or places"></div>
+      <div class="shelves" role="tablist" aria-label="Which list" hidden><button role="tab" type="button" data-s="watched" aria-selected="true">Watched <span class="n-w"></span></button><button role="tab" type="button" data-s="want" aria-selected="false">Want to watch <span class="n-t"></span></button></div>
       <div class="kinds" role="tablist" aria-label="Show"><button role="tab" data-k="all" aria-selected="true">All</button><button role="tab" data-k="film" aria-selected="false">Films</button><button role="tab" data-k="series" aria-selected="false">Series</button></div>
       <ul class="films" id="films"><li class="empty">Loading films…</li></ul>
     </div>
@@ -72,11 +73,11 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="config.js?v=202612021835"></script>
-<script src="js/featured.js?v=202612021835"></script>
-<script src="js/data.js?v=202612021835"></script>
-<script src="js/wikiplot.js?v=202612021835"></script>
-<script src="js/poster.js?v=202612021835"></script>
-<script src="js/app.js?v=202612021835"></script>
+<script src="config.js?v=202612021846"></script>
+<script src="js/featured.js?v=202612021846"></script>
+<script src="js/data.js?v=202612021846"></script>
+<script src="js/wikiplot.js?v=202612021846"></script>
+<script src="js/poster.js?v=202612021846"></script>
+<script src="js/app.js?v=202612021846"></script>
 </body>
 </html>
